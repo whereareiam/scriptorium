@@ -1,9 +1,8 @@
-import { loadProjectConfig } from '@/config/load-project-config'
+import path from 'node:path'
+import { createSourceAdapter } from '@/config/create-source-adapter'
 import {
   loadRuntimeConfig,
-  resolveLocalProjectRoot,
   resolveRuntimePaths,
-  type RuntimeConfig,
   type RuntimePaths,
 } from '@/config/load-runtime-config'
 import { toRefSlug } from '@scriptorium/server-api'
@@ -15,8 +14,6 @@ import {
 import { createWorkerService } from '@scriptorium/server-worker'
 import type { WorkerService } from '@scriptorium/server-worker-api'
 import type { SourceAdapter } from '@scriptorium/source-api'
-import { createGitSourceAdapter } from '@scriptorium/source-git'
-import { createLocalSourceAdapter } from '@scriptorium/source-local'
 import { createGitHubTriggerHandler } from '@scriptorium/trigger-github'
 import type { TriggerHandler } from '@scriptorium/trigger-api'
 import {
@@ -133,8 +130,7 @@ export { renderPreparedPageArtifact, buildWorkspaceThemeStylesheet, toRefSlug }
 function createRuntimeServices(): RuntimeServices {
   const config = loadRuntimeConfig()
   const runtimePaths = resolveRuntimePaths(config)
-  const localProjectRoot = resolveLocalProjectRoot(config)
-  const sourceAdapter = createSourceAdapter(config, runtimePaths, localProjectRoot)
+  const sourceAdapter = createSourceAdapter(config)
   const worker = createWorker(runtimePaths, sourceAdapter)
   const server = createScriptoriumServer({
     generationsDir: runtimePaths.generationsDir,
@@ -153,46 +149,14 @@ function createRuntimeServices(): RuntimeServices {
   }
 }
 
-function createSourceAdapter(
-  config: RuntimeConfig,
-  runtimePaths: RuntimePaths,
-  localProjectRoot: string,
-): SourceAdapter {
-  if (config.source.type === 'git') {
-    if (!config.source.target) {
-      throw new Error('Runtime source.target is not configured for git source mode.')
-    }
-
-    return createGitSourceAdapter({
-      projectRoot: runtimePaths.repoDir,
-      repoUrl: config.source.target,
-      defaultBranch: config.source.defaultBranch,
-      authToken: config.source.auth?.token,
-      authUsername: config.source.auth?.username,
-    })
-  }
-
-  return createLocalSourceAdapter({
-    projectRoot: localProjectRoot,
-  })
-}
-
 function createWorker(runtimePaths: RuntimePaths, sourceAdapter: SourceAdapter): WorkerService {
   return createWorkerService({
     sourceAdapter,
     runtimePaths,
-    builtInComponentNames: Object.keys(getMDXComponents()),
-    async loadProject(projectRoot) {
-      const project = await loadProjectConfig(projectRoot)
-
-      return {
-        project,
-        workerProject: {
-          homeRefName: project.versions.home,
-          include: project.versions.include,
-          extraRefNames: Object.keys(project.versions.meta),
-        },
-      }
+    bundleProcess: {
+      entryPath: path.join(process.cwd(), 'dist', 'bundle-process', 'bundle-process.mjs'),
+      cwd: process.cwd(),
     },
+    builtInComponentNames: Object.keys(getMDXComponents()),
   })
 }

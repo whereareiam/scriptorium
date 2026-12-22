@@ -21,10 +21,14 @@ const config = {
     '@scriptorium/trigger-github',
     '@scriptorium/ui',
   ],
-  // esbuild bundles project components at runtime and loads its native binary itself.
-  serverExternalPackages: ['esbuild'],
+  // The app starts dist/bundle-process as a process of its own, which loads esbuild and its
+  // native binary to bundle project components, so nothing the app imports leads to them.
   outputFileTracingIncludes: {
-    '/**': ['../node_modules/esbuild/**', '../node_modules/@esbuild/**'],
+    '/**': [
+      './dist/bundle-process/**',
+      '../node_modules/esbuild/**',
+      '../node_modules/@esbuild/**',
+    ],
   },
   outputFileTracingRoot: path.join(__dirname, '..'),
 }

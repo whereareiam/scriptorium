@@ -1,3 +1,4 @@
+export { BundleProcess } from './bundle-process'
 export { createPreparationController } from './preparation-controller'
 export { BundlingLogger } from './logging/bundling-logger'
 export type { RuntimePaths } from './model/runtime-paths'

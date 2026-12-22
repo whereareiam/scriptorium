@@ -14,7 +14,7 @@ import {
   type SourceRef,
   type StageRepository,
 } from '@scriptorium/source-api'
-import { resolveIncludeDirectives } from '../directives/include'
+import { resolveIncludeDirectives } from './directives/include'
 import { buildTranslation, isPartialPath, resolvePageState } from './translation/build-translation'
 
 export interface StagedBundle {

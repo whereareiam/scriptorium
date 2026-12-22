@@ -1,71 +1,70 @@
-import type { ScriptoriumProjectConfig } from '@scriptorium/server-api'
-import type { WorkerProject, WorkerService } from '@scriptorium/server-worker-api'
+import path from 'node:path'
+import type { BundleResult, WorkerService } from '@scriptorium/server-worker-api'
 import type { SourceAdapter } from '@scriptorium/source-api'
-import { getContentFingerprint } from './bundle/content-fingerprint'
-import { buildProjectBundle } from './bundle/build-project-bundle'
 import {
-  buildServedArtifacts,
-  type BuiltServedArtifacts,
-} from './bundle/served/build/build-served-artifacts'
-import { writeServedBundleManifest } from './bundle/content'
-import { BundlingLogger, createPreparationController, type RuntimePaths } from './preparation'
+  BundleProcess,
+  BundlingLogger,
+  createPreparationController,
+  type RuntimePaths,
+} from './preparation'
 
 export { type RuntimePaths } from './preparation'
 
 export function createWorkerService(options: {
-  sourceAdapter: SourceAdapter
+  sourceAdapter: Pick<SourceAdapter, 'type' | 'startBackgroundServices'>
   runtimePaths: RuntimePaths
-  loadProject: (projectRoot: string) => Promise<{
-    project: ScriptoriumProjectConfig
-    workerProject: WorkerProject
-  }>
+  /** The script that serves a bundle job, and the directory it finds its configuration in. */
+  bundleProcess: { entryPath: string; cwd: string }
   /** Names of the MDX components the app provides; project components must not shadow them. */
   builtInComponentNames?: Iterable<string>
 }): WorkerService {
   const logger = new BundlingLogger(options.sourceAdapter.type)
-  let lastBuiltFingerprint: string | undefined
-  let lastBuiltGenerationId: string | undefined
-  const preparationController = createPreparationController<BuiltServedArtifacts>({
+  const bundleProcess = new BundleProcess(options.bundleProcess)
+  const preparationController = createPreparationController<BundleResult>({
     runtimePaths: options.runtimePaths,
     logger,
     getCompletionPayload(value) {
       return {
-        artifact_bytes: value.artifact_bytes,
-        page_count: value.page_count,
-        ref_count: value.ref_count,
-        search_document_count: value.search_document_count,
+        artifact_bytes: value.artifactBytes,
+        page_count: value.pageCount,
+        ref_count: value.versionCount,
+        reused_ref_count: value.reusedVersionCount,
+        search_document_count: value.searchDocumentCount,
       }
     },
-    async prepare({ generationId, generationDir, activeGenerationId, request, setPhase }) {
-      const bundleDir = `${generationDir}/bundle`
-      const { projectRoot, repository } = await options.sourceAdapter.prepareRepository()
-      const stagedBundle = await buildProjectBundle({
-        projectRoot,
-        outputDir: bundleDir,
-        repository,
-        loadProject: options.loadProject,
-      })
+    prepare({ generationId, generationDir, activeGenerationId, request, setPhase }) {
+      const context = {
+        run_id: generationId,
+        trigger_reason: request?.reason,
+        event_name: request?.event,
+      }
 
-      const fingerprint = await getContentFingerprint(bundleDir, stagedBundle.project)
-      if (activeGenerationId === lastBuiltGenerationId && fingerprint === lastBuiltFingerprint)
-        return null
-
-      const servedArtifacts = await buildServedArtifacts(stagedBundle, generationDir, {
-        logger,
-        request,
-        builtInComponentNames: options.builtInComponentNames,
-        setPhase,
-      })
-      await writeServedBundleManifest(bundleDir, servedArtifacts.manifest)
-      lastBuiltFingerprint = fingerprint
-      lastBuiltGenerationId = generationId
-      return servedArtifacts
+      return bundleProcess.run(
+        {
+          generationDir,
+          activeGenerationDir: activeGenerationId
+            ? path.join(options.runtimePaths.generationsDir, activeGenerationId)
+            : undefined,
+          builtInComponentNames: [...(options.builtInComponentNames ?? [])],
+        },
+        (message) => {
+          if (message.type === 'phase') {
+            setPhase(message.phase)
+          } else if (message.type === 'version-started') {
+            logger.emit('bundle_ref_started', { ...context, ref_name: message.name })
+          } else {
+            logger.emit('bundle_ref_finished', {
+              ...context,
+              ref_name: message.name,
+              duration_ms: message.durationMs,
+              reused: message.reused,
+              bundle_process_rss_bytes: message.rssBytes,
+            })
+          }
+        },
+      )
     },
     activate: async () => undefined,
-    onIdle() {
-      // Run after the preparation promise unwinds, releasing temporary compiler allocations.
-      if (typeof Bun !== 'undefined') setTimeout(() => Bun.gc(true), 0).unref()
-    },
   })
 
   let started = false
@@ -94,6 +93,7 @@ export function createWorkerService(options: {
     close() {
       backgroundServiceHandle?.close()
       backgroundServiceHandle = null
+      bundleProcess.close()
     },
   }
 }

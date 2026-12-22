@@ -12,6 +12,7 @@ import type {
   ServedPageTreeRoot,
   ServedPageTreeSeparator,
 } from '@scriptorium/server-api'
+import type { PageBreak } from '../../resource-use'
 import type { SearchSource } from '../../search/load-search-source'
 
 export interface BuiltPageArtifact {
@@ -27,6 +28,7 @@ export interface BuiltPageArtifactsResult {
 export async function buildPageArtifacts(
   source: SearchSource,
   refSlug: string,
+  pageBreak: PageBreak,
   translation?: {
     language: string
     pageStates: Record<string, ServedPageTranslationState>
@@ -68,6 +70,7 @@ export async function buildPageArtifacts(
         artifactPath,
       },
     })
+    await pageBreak()
   }
 
   return {

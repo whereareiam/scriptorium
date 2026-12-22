@@ -28,7 +28,6 @@ export function createPreparationController<Value>(options: {
   prepare: (context: PreparationContext) => Promise<Value | null>
   activate: (result: PreparationResult<Value>) => Promise<void> | void
   getCompletionPayload?: (value: Value) => Record<string, unknown>
-  onIdle?: () => void
   instanceId?: string
   logger?: BundlingLogger
 }) {
@@ -62,7 +61,6 @@ export function createPreparationController<Value>(options: {
 
     currentRun = runPreparationLoop().finally(() => {
       currentRun = null
-      options.onIdle?.()
     })
 
     return currentRun

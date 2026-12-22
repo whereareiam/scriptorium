@@ -7,7 +7,8 @@ It contains:
 - `app/`: the Scriptorium Next.js app
 - `packages/server/`: request-time access to the active bundle, pages, search and readiness
 - `packages/server/api/`: shared models for project configuration, bundles and pages
-- `packages/server/worker/`: background preparation that bundles every published version
+- `packages/server/worker/`: background preparation: queues refreshes and publishes finished generations
+- `packages/server/worker/bundle/`: bundles the published versions, in a process of its own
 - `packages/source/`: the git and local content sources and the docs contract paths
 - `packages/trigger/`: what starts a preparation, such as GitHub webhooks
 - `packages/ui/`: Scriptorium-specific React/UI helpers
@@ -315,10 +316,18 @@ Runtime refresh is webhook-driven in `git` mode and file-watch-driven in `local`
 There is no scheduled refresh interval. A valid GitHub webhook returns `202` after
 queueing preparation; check `/api/health/ready` and the bundle logs for completion.
 Changes to docs, included partials, assets, project settings, and published versions
-are bundled inside the running application. Content updates do not require an
+are bundled inside the running container. Content updates do not require an
 image build or redeployment.
+
+Each preparation fetches and bundles in a process of its own, so the server keeps answering
+visitors and health checks, and ends with it. Versions whose content did not change are taken from
+the active generation (`reused` in the `bundle_ref_finished` log); a change to
+`scriptorium.project.json` on the home version rebuilds all of them. While content is
+served, the bundler rests after every page to leave CPU for visitors, so a refresh takes longer
+than the first bundle.
+
 Transient Git DNS and connection failures get up to five attempts within that
-preparation request. Network fetches run asynchronously so health checks remain responsive.
+preparation request.
 
 When the staged content is unchanged, the runtime logs `bundle_skipped` and keeps
 the current content token, so open pages do not reload. A changed bundle is
@@ -327,10 +336,10 @@ content available. Git tags that move are synchronized into the disposable cache
 The active generation and its predecessor are retained. Older generations are
 removed during subsequent preparation checks after a one-minute reader grace period.
 
-The container uses `bun --smol server.js` and releases temporary compiler
-allocations after preparation. For a small, lightly used documentation site,
-`500m` CPU and `384Mi` memory limits are a starting point; measure your own corpus
-and traffic before reducing them. Browser tabs check for updated content every
+The container uses `bun --smol server.js`. Its limits cover the server and, during a
+preparation, the bundle process. For a small, lightly used documentation site, `500m` CPU and
+`512Mi` memory limits are a starting point; measure your own corpus and traffic before
+reducing them. Browser tabs check for updated content every
 30 seconds while visible and immediately when they become visible again.
 Startup bundling uses a shorter readiness poll. Published content refreshes use
 an RSC request so an open tab can receive the new generation without reloading

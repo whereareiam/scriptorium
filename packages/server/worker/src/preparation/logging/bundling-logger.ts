@@ -14,6 +14,9 @@ export interface BundlingLogPayload extends BundlingLogContext {
   event_name?: string
   page_count?: number
   ref_count?: number
+  reused_ref_count?: number
+  reused?: boolean
+  bundle_process_rss_bytes?: number
   search_document_count?: number
   artifact_bytes?: number
   phase_durations_ms?: Record<string, number>
