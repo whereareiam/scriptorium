@@ -1,22 +1,18 @@
 import { readFile } from 'node:fs/promises'
 import { NextResponse, type NextRequest } from 'next/server'
-import { loadRuntimeConfig, resolveRuntimePaths } from './config/load-runtime-config'
+import {
+  loadRuntimeConfig,
+  resolveSitePaths,
+  type RuntimeConfig,
+} from './config/load-runtime-config'
 import { edgeCacheControl, isEdgeCacheCandidate } from './cache/edge-cache-policy'
 import { LANGUAGE_HEADER, readPathLanguage } from './language/language-header'
+import { findSiteName } from './site/find-site-name'
 
-let stateFile: string | undefined
+let runtimeConfig: RuntimeConfig | undefined
 
 export async function proxy(request: NextRequest) {
-  let hasContent = false
-  if (isEdgeCacheCandidate(request)) {
-    stateFile ??= resolveRuntimePaths(loadRuntimeConfig()).stateFile
-    try {
-      const state = JSON.parse(await readFile(stateFile, 'utf8'))
-      hasContent = Boolean(state.activeGenerationId && state.lastSuccessfulPreparedAt)
-    } catch {
-      // Initial warmup and missing state must never be shared-cacheable.
-    }
-  }
+  const hasContent = isEdgeCacheCandidate(request) && (await hasPreparedContent(request))
   const requestHeaders = new Headers(request.headers)
   requestHeaders.delete(LANGUAGE_HEADER)
   const language = readPathLanguage(request.nextUrl.pathname)
@@ -27,6 +23,21 @@ export async function proxy(request: NextRequest) {
   const response = NextResponse.next({ request: { headers: requestHeaders } })
   response.headers.set('CDN-Cache-Control', edgeCacheControl(request, hasContent))
   return response
+}
+
+/** Whether the site of the request has content; warmup and unknown hosts are never shared-cacheable. */
+async function hasPreparedContent(request: NextRequest) {
+  runtimeConfig ??= loadRuntimeConfig()
+  const siteName = findSiteName(runtimeConfig, request.headers.get('host'))
+  if (!siteName) return false
+
+  try {
+    const { stateFile } = resolveSitePaths(runtimeConfig, siteName)
+    const state = JSON.parse(await readFile(stateFile, 'utf8'))
+    return Boolean(state.activeGenerationId && state.lastSuccessfulPreparedAt)
+  } catch {
+    return false
+  }
 }
 
 export const config = {

@@ -9,7 +9,7 @@ export class FileRuntimeStateStore {
 
   constructor(
     private readonly stateFile: string,
-    private readonly instanceId: string,
+    private readonly preparedBy: () => Promise<string>,
   ) {}
 
   read(): Promise<PersistedRuntimeState | null> {
@@ -19,8 +19,8 @@ export class FileRuntimeStateStore {
   queueWrite(status: RuntimeReadinessStatus): Promise<void> {
     this.queuedWrite = this.queuedWrite
       .catch(() => undefined)
-      .then(() =>
-        writeRuntimeState(this.stateFile, toPersistedRuntimeState(status, this.instanceId)),
+      .then(async () =>
+        writeRuntimeState(this.stateFile, toPersistedRuntimeState(status, await this.preparedBy())),
       )
 
     return this.queuedWrite
@@ -45,10 +45,10 @@ async function writeRuntimeState(stateFile: string, state: PersistedRuntimeState
 
 function toPersistedRuntimeState(
   status: RuntimeReadinessStatus,
-  instanceId: string,
+  preparedBy: string,
 ): PersistedRuntimeState {
   return {
-    instanceId,
+    preparedBy,
     phase: status.phase,
     startedAt: status.startedAt,
     finishedAt: status.finishedAt,

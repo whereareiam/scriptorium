@@ -1,7 +1,6 @@
-import { handleHealthRequest } from '@/scriptorium'
-
 export const dynamic = 'force-dynamic'
 
+/** Whether the process answers; it says nothing about any site. */
 export async function GET() {
-  return handleHealthRequest()
+  return new Response(null, { status: 204 })
 }

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createWorkerService } from './index'
+import { BundleQueue, createWorkerService } from './index'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -163,6 +163,52 @@ test('the serving process stays responsive while a version is compiled', async (
   expect(longestPause).toBeLessThan(250)
 }, 20_000)
 
+test('a restart serves the active generation at once and removes what was left unfinished', async () => {
+  const { projectRoot, generationsDir, commit, refresh, restart, state } = await createRuntime()
+  const page = path.join(projectRoot, 'docs/content/index.mdx')
+  await writeFile(page, '---\ntitle: Test\n---\nOriginal content.\n')
+  commit()
+  await refresh()
+  const { activeGenerationId } = await state()
+  await mkdir(path.join(generationsDir, '2026-01-01T00-00-00.000Z-abcdef01'))
+
+  const restarted = restart()
+  await restarted.start()
+  expect((await state()).activeGenerationId).toBe(activeGenerationId)
+  expect(await readdir(generationsDir)).toContain(activeGenerationId)
+  expect(await readdir(generationsDir)).not.toContain('2026-01-01T00-00-00.000Z-abcdef01')
+
+  // Nothing changed, so the refresh at the start keeps the generation too.
+  await restarted.requestPrepare()
+  expect(await state()).toMatchObject({ phase: 'ready', activeGenerationId })
+
+  // A source that fails after a restart leaves the content online.
+  await writeFile(page, '<Include src="./missing.mdx" />')
+  commit()
+  await restart().requestPrepare()
+  expect(await state()).toMatchObject({ phase: 'error', activeGenerationId })
+}, 20_000)
+
+test('a restart with another bundler prepares the content again', async () => {
+  const root = await createRoot()
+  const { projectRoot, commit, refresh, restart, state } = await createRuntime(root)
+  await writeFile(path.join(projectRoot, 'docs/content/index.mdx'), '---\ntitle: Test\n---\n')
+  commit()
+  await refresh()
+  const before = await state()
+
+  const nextBundler = path.join(root, 'next-bundler.ts')
+  await writeFile(nextBundler, `import ${JSON.stringify(bundleProcessEntry)}\n`)
+  const restarted = restart(nextBundler)
+  await restarted.start()
+  expect((await state()).activeGenerationId).toBeUndefined()
+
+  await restarted.requestPrepare()
+  const after = await state()
+  expect(after.phase).toBe('ready')
+  expect(after.activeGenerationId).not.toBe(before.activeGenerationId)
+}, 20_000)
+
 async function createRoot() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'scriptorium-runtime-'))
   roots.push(root)
@@ -174,8 +220,8 @@ async function createRuntime(root?: string, entryPath = bundleProcessEntry) {
   root ??= await createRoot()
   const projectRoot = path.join(root, 'source')
   const dataDir = path.join(root, 'runtime')
-  const generationsDir = path.join(dataDir, 'generations')
-  const stateFile = path.join(dataDir, 'state.json')
+  const generationsDir = path.join(dataDir, 'test', 'generations')
+  const stateFile = path.join(dataDir, 'test', 'state.json')
   await mkdir(path.join(projectRoot, 'docs/content'), { recursive: true })
   await writeFile(
     path.join(projectRoot, 'scriptorium.project.json'),
@@ -189,7 +235,7 @@ async function createRuntime(root?: string, entryPath = bundleProcessEntry) {
   await writeFile(
     path.join(root, 'scriptorium.json'),
     JSON.stringify({
-      source: { type: 'git', target: projectRoot, defaultBranch: 'dev' },
+      sites: { test: { source: { type: 'git', target: projectRoot, defaultBranch: 'dev' } } },
       runtime: { dataDir },
     }),
   )
@@ -200,11 +246,15 @@ async function createRuntime(root?: string, entryPath = bundleProcessEntry) {
   git('config', 'commit.gpgSign', 'false')
   git('config', 'tag.gpgSign', 'false')
 
-  const worker = createWorkerService({
-    runtimePaths: { generationsDir, stateFile },
-    sourceAdapter: { type: 'git' },
-    bundleProcess: { entryPath, cwd: root },
-  })
+  const createWorker = (entryPath: string) =>
+    createWorkerService({
+      name: 'test',
+      runtimePaths: { generationsDir, stateFile },
+      sourceAdapter: { type: 'git' },
+      bundleQueue: new BundleQueue(),
+      bundleProcess: { entryPath, args: ['test'], cwd: root },
+    })
+  const worker = createWorker(entryPath)
 
   return {
     projectRoot,
@@ -214,6 +264,8 @@ async function createRuntime(root?: string, entryPath = bundleProcessEntry) {
       git('add', '.')
       git('commit', '-m', 'Update fixture')
     },
+    /** A worker over the same data, as after a restart. */
+    restart: (withEntry = entryPath) => createWorker(withEntry),
     refresh: () => worker.requestPrepare({ reason: 'webhook', event: 'push' }),
     state: async () => JSON.parse(await readFile(stateFile, 'utf8')),
   }

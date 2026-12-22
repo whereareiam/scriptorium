@@ -11,7 +11,7 @@ test('a valid webhook is acknowledged while preparation is still running', async
   const handler = createGitHubTriggerHandler({
     secret: 'test',
     workerService: {
-      start() {},
+      async start() {},
       close() {},
       requestPrepare() {
         called = true

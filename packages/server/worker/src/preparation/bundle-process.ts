@@ -12,7 +12,7 @@ type BundleProgress = Exclude<BundleMessage, BundleOutcome>
 export class BundleProcess {
   private child: ChildProcess | null = null
 
-  constructor(private readonly options: { entryPath: string; cwd: string }) {}
+  constructor(private readonly options: { entryPath: string; args: string[]; cwd: string }) {}
 
   /**
    * Resolves once the process has exited, so the next job never runs beside it; with null when
@@ -20,8 +20,9 @@ export class BundleProcess {
    */
   run(job: BundleJob, onProgress: (message: BundleProgress) => void) {
     return new Promise<BundleResult | null>((resolve, reject) => {
-      const child = spawn(process.execPath, [...process.execArgv, this.options.entryPath], {
-        cwd: this.options.cwd,
+      const { entryPath, args, cwd } = this.options
+      const child = spawn(process.execPath, [...process.execArgv, entryPath, ...args], {
+        cwd,
         stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
       })
       this.child = child

@@ -4,7 +4,6 @@ import { CurrentAssetService } from './content/current-asset-service'
 import { ProjectComponentService } from './content/component/project-component-service'
 import { PageArtifactService } from './content/page/page-artifact-service'
 import { renderPreparedPageArtifact } from './content/page/page-runtime-renderer'
-import { HealthController } from './controllers/health-controller'
 import { ReadinessController } from './controllers/readiness-controller'
 import { SearchController } from './controllers/search-controller'
 import { SearchIndexService } from './search/search-index-service'
@@ -27,7 +26,6 @@ export class ScriptoriumServer {
   private readonly currentAssetService: CurrentAssetService
   private readonly projectComponentService: ProjectComponentService
   private readonly searchIndexService: SearchIndexService
-  private readonly healthController = new HealthController()
   private readonly readinessController: ReadinessController
   private readonly searchController: SearchController
 
@@ -105,10 +103,6 @@ export class ScriptoriumServer {
   async getPreparedSearchIndex(refSlug: string) {
     const index = await this.searchIndexService.getSearchIndex(refSlug)
     return index?.body ?? null
-  }
-
-  handleHealthRequest() {
-    return this.healthController.handle()
   }
 
   handleReadinessRequest() {

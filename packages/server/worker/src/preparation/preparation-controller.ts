@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { PrepareRequest } from '@scriptorium/server-worker-api'
+import type { BundleQueue } from './bundle-queue'
 import type { RuntimePaths } from './model/runtime-paths'
 import type { RuntimePhase } from './model/runtime-phase'
 import type { RuntimeReadinessStatus } from './model/runtime-readiness-status'
@@ -25,13 +26,14 @@ interface PreparationResult<Value> {
 
 export function createPreparationController<Value>(options: {
   runtimePaths: RuntimePaths
+  bundleQueue: BundleQueue
+  /** The identity of the bundler; only content it prepared is served again after a restart. */
+  getBundlerIdentity: () => Promise<string>
   prepare: (context: PreparationContext) => Promise<Value | null>
   activate: (result: PreparationResult<Value>) => Promise<void> | void
   getCompletionPayload?: (value: Value) => Record<string, unknown>
-  instanceId?: string
   logger?: BundlingLogger
 }) {
-  const instanceId = options.instanceId ?? String(process.pid)
   let status: RuntimeReadinessStatus = {
     phase: 'idle',
   }
@@ -39,7 +41,36 @@ export function createPreparationController<Value>(options: {
   let rerunRequested = false
   let nextRequest: PrepareRequest | undefined
   let fallbackGenerationId: string | undefined
-  const stateStore = new FileRuntimeStateStore(options.runtimePaths.stateFile, instanceId)
+  let restored: Promise<void> | undefined
+  let bundlerIdentity: Promise<string> | undefined
+  const getBundlerIdentity = () => (bundlerIdentity ??= options.getBundlerIdentity())
+  const stateStore = new FileRuntimeStateStore(options.runtimePaths.stateFile, getBundlerIdentity)
+
+  /** Serves the generation that was active when the process stopped, if there is one. */
+  function restore() {
+    return (restored ??= restoreActiveGeneration())
+  }
+
+  async function restoreActiveGeneration() {
+    const { generationsDir } = options.runtimePaths
+    const persisted = await stateStore.read()
+    if (
+      persisted?.activeGenerationId &&
+      persisted.preparedBy === (await getBundlerIdentity()) &&
+      (await isComplete(path.join(generationsDir, persisted.activeGenerationId)))
+    ) {
+      status = {
+        phase: 'ready',
+        activeGenerationId: persisted.activeGenerationId,
+        lastSuccessfulPreparedAt: persisted.lastSuccessfulPreparedAt,
+      }
+    }
+
+    await stateStore.queueWrite(status)
+    await mkdir(generationsDir, { recursive: true })
+    // Nobody reads the others any more, such as the one a stopped process was writing.
+    await cleanupGenerations(Number.POSITIVE_INFINITY)
+  }
 
   function requestPrepare(request?: PrepareRequest) {
     nextRequest = request ?? nextRequest
@@ -67,9 +98,13 @@ export function createPreparationController<Value>(options: {
   }
 
   async function runPreparationLoop() {
+    await restore()
     do {
-      rerunRequested = false
-      await runPreparation()
+      await options.bundleQueue.run(() => {
+        // Requests that came in while others were prepared are answered by this run.
+        rerunRequested = false
+        return runPreparation()
+      })
     } while (rerunRequested)
   }
 
@@ -214,15 +249,12 @@ export function createPreparationController<Value>(options: {
         phase: activePhase,
         duration_ms: failedAt - activePhaseStartedAt,
       })
-      const persisted = await stateStore.read()
       status = {
         phase: 'error',
         startedAt,
         finishedAt: new Date().toISOString(),
-        lastSuccessfulPreparedAt:
-          persisted?.instanceId === instanceId ? persisted.lastSuccessfulPreparedAt : undefined,
-        activeGenerationId:
-          persisted?.instanceId === instanceId ? persisted.activeGenerationId : undefined,
+        lastSuccessfulPreparedAt: previousStatus.lastSuccessfulPreparedAt,
+        activeGenerationId: previousStatus.activeGenerationId,
         error: error instanceof Error ? error.message : String(error),
       }
       await stateStore.queueWrite(status)
@@ -237,11 +269,12 @@ export function createPreparationController<Value>(options: {
     }
   }
 
-  async function cleanupGenerations() {
+  async function cleanupGenerations(now?: number) {
     try {
       await pruneGenerations(
         options.runtimePaths.generationsDir,
         [status.activeGenerationId, fallbackGenerationId].filter((id): id is string => Boolean(id)),
+        now,
       )
     } catch (error) {
       options.logger?.emit('generation_cleanup_failed', {
@@ -251,6 +284,16 @@ export function createPreparationController<Value>(options: {
   }
 
   return {
+    restore,
     requestPrepare,
+  }
+}
+
+/** The manifest is written last. */
+async function isComplete(generationDir: string) {
+  try {
+    return (await stat(path.join(generationDir, 'bundle', 'manifest.json'))).isFile()
+  } catch {
+    return false
   }
 }

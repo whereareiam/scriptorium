@@ -1,14 +1,16 @@
 # AGENTS.md
 
-Scriptorium is the documentation runtime for the whereareiam projects. A project keeps its docs in its
+Scriptorium is the documentation runtime for the whereareiam projects. One instance serves several
+projects, each as a site with its own host names. A project keeps its docs in its
 own repository (`docs/content`, `docs/assets`, optional `docs/components`, `scriptorium.project.json`); Scriptorium fetches them at
 runtime, bundles every published version into Fumadocs pages, project components and a search index, and serves them from
 one Next.js app. Content changes need no image build or redeployment.
 
 ## Packages
 
-- `app`: the Next.js app. Routes, layouts, the search dialog, the proxy and edge cache policy, and the
-  runtime and project configuration schemas.
+- `app`: the Next.js app. Routes, layouts, the search dialog, the proxy and edge cache policy, the
+  runtime and project configuration schemas, and `src/site`: what a site consists of and which one a
+  request is for.
 - `packages/server`: what the app reads at request time: the active bundle, pages, sidebars, search
   indexes, readiness and health.
 - `packages/server/api`: the models shared by the server, the worker and the app: project
@@ -25,10 +27,18 @@ one Next.js app. Content changes need no image build or redeployment.
 - `packages/ui`: React components for MDX pages and the docs chrome.
 - `example`: a project in the shape of the docs contract, used for local development.
 - `scripts/verify-production.mjs`: checks the built app's cache headers and webhook handling.
-- `docker`: the container entrypoint, which writes `scriptorium.json` from `SCRIPTORIUM_*` variables.
+- `docker`: the container entrypoint, which refuses to start without a `scriptorium.json`.
 
 Keep a source's behavior in its source package and a trigger's in its trigger package; the worker and
 the server only see their APIs.
+
+Only `app` knows that there are several sites. It creates a server, a worker and a trigger for each, and
+picks them by host name in `app/src/scriptorium.ts`; the packages see one project. The one thing sites
+share is the `BundleQueue`, which keeps a single bundle process in memory. Don't add state outside a
+site's own objects, or one project's content can reach another's visitors.
+
+Generations outlive the process when `dataDir` is a volume. A worker only serves those that the same
+build of the bundler wrote (`bundler-identity.ts`), so the format of a generation may change freely.
 
 Compiling blocks a process for seconds, so nothing the app serves with may import
 `packages/server/worker/bundle`. Only `app/src/bundle-process.ts` does, the entry of the bundle process;
@@ -37,8 +47,8 @@ to the bundler.
 
 ## Build and test
 
-- `bun install` once, then `bun run dev` serves `example/`. Point `app/scriptorium.json` at a project
-  folder (`"source": { "type": "local", "target": "/path/to/project" }`) to serve that project.
+- `bun install` once, then `bun run dev` serves `example/`. To serve a real project, write
+  `app/scriptorium.json` as the README's "Local development" shows.
 - `bun run format` formats the code with Prettier; pull requests fail `bun run format:check` otherwise.
 - `bun test` runs the tests; they sit next to the file they test as `<file>.test.ts`.
 - `bun run typecheck` checks the app and every package it imports.

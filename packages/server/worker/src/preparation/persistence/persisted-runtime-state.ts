@@ -1,7 +1,8 @@
 import type { RuntimePhase } from '../model/runtime-phase'
 
 export interface PersistedRuntimeState {
-  instanceId: string
+  /** The identity of the bundler that prepared the active generation. */
+  preparedBy: string
   phase: RuntimePhase
   startedAt?: string
   finishedAt?: string

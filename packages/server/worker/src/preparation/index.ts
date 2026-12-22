@@ -1,6 +1,8 @@
 export { BundleProcess } from './bundle-process'
+export { BundleQueue } from './bundle-queue'
 export { createPreparationController } from './preparation-controller'
 export { BundlingLogger } from './logging/bundling-logger'
+export { getBundlerIdentity } from './persistence/bundler-identity'
 export type { RuntimePaths } from './model/runtime-paths'
 export type { RuntimePhase } from './model/runtime-phase'
 export type { RuntimeReadinessStatus } from './model/runtime-readiness-status'

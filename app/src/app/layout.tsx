@@ -10,6 +10,7 @@ import {
 import { getInterfaceText } from '@scriptorium/ui'
 import {
   buildWorkspaceThemeStylesheet,
+  findCurrentSite,
   getBundlingCaptions,
   getProjectConfig,
   getRuntimeReadiness,
@@ -25,6 +26,10 @@ import './global.css'
 export const dynamic = 'force-dynamic'
 
 export async function generateMetadata(): Promise<Metadata> {
+  if (!(await findCurrentSite())) {
+    return {}
+  }
+
   const readiness = await getRuntimeReadiness()
   if (!hasUsableContent(readiness)) {
     return {
@@ -46,6 +51,15 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
+  // The pages of a host name that no site has are not found; a layout cannot say that itself.
+  if (!(await findCurrentSite())) {
+    return (
+      <html lang="en">
+        <body>{children}</body>
+      </html>
+    )
+  }
+
   const readiness = await getRuntimeReadiness()
   if (!hasUsableContent(readiness)) {
     const captions = await getBundlingCaptions()
