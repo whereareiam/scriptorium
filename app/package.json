@@ -2,8 +2,9 @@
   "name": "@scriptorium/web",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "bun run build:bundle-process && next dev",
+    "build": "bun run build:bundle-process && next build",
+    "build:bundle-process": "rm -rf dist/bundle-process && bun build src/bundle-process.ts --target node --external esbuild --splitting --outdir dist/bundle-process --entry-naming [name].mjs --chunk-naming [name]-[hash].mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "dev:built": "bun .next/standalone/app/server.js"
   },
@@ -12,6 +13,7 @@
     "@scriptorium/server-api": "workspace:*",
     "@scriptorium/server-worker-api": "workspace:*",
     "@scriptorium/server-worker": "workspace:*",
+    "@scriptorium/server-worker-bundle": "workspace:*",
     "@scriptorium/source-api": "workspace:*",
     "@scriptorium/source-git": "workspace:*",
     "@scriptorium/source-local": "workspace:*",

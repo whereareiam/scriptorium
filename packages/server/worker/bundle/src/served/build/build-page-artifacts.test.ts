@@ -75,6 +75,7 @@ describe('buildPageArtifacts', () => {
         },
       } as any,
       'dev',
+      async () => {},
     )
 
     expect(result.artifacts).toHaveLength(1)

@@ -1,0 +1,18 @@
+{
+  "name": "@scriptorium/server-worker-bundle",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@fumadocs/local-md": "^0.3.5",
+    "@scriptorium/server-api": "workspace:*",
+    "@scriptorium/server-worker-api": "workspace:*",
+    "@scriptorium/source-api": "workspace:*",
+    "esbuild": "^0.28.2",
+    "fumadocs-core": "^16.17.1",
+    "remark": "^15.0.1",
+    "remark-mdx": "^3.1.1",
+    "semver": "^7.7.1"
+  }
+}

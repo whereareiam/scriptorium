@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { resolveIncludeDirectives } from '../../directives/include'
+import { resolveIncludeDirectives } from '../directives/include'
 import { gitBlobHash } from './git-blob-hash'
 import { buildTranslation, resolvePageState } from './build-translation'
 

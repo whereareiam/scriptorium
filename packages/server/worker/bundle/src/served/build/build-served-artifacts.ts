@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { AdvancedIndex } from 'fumadocs-core/search/server'
-import type { PrepareRequest } from '@scriptorium/server-worker-api'
+import type { BundleMessage, BundleResult, BundleTotals } from '@scriptorium/server-worker-api'
 import {
   toDocsBasePath,
   type ServedBundleManifest,
@@ -13,7 +13,9 @@ import { buildAdvancedIndex } from '../../search/build/build-advanced-index'
 import { buildBreadcrumbs } from '../../search/build/build-breadcrumbs'
 import { countSearchRecords, exportSearchIndex } from '../../search/build/export-search-index'
 import { loadSearchSource } from '../../search/load-search-source'
-import type { BundlingLogger } from '../../../preparation/logging/bundling-logger'
+import type { BundleRecord, RecordedGeneration, RecordedVersion } from '../../reuse/bundle-record'
+import { releaseMemory, type PageBreak } from '../../resource-use'
+import { reuseVersion } from '../../reuse/reuse-version'
 import { bundleProjectComponents } from '../../components/bundle-project-components'
 import { buildPageArtifacts } from './build-page-artifacts'
 import { writePageArtifact } from '../write/write-page-artifact'
@@ -22,84 +24,59 @@ import { writePageTree } from '../write/write-page-tree'
 
 export interface BuiltServedArtifacts {
   manifest: ServedBundleManifest
-  artifact_bytes: number
-  page_count: number
-  ref_count: number
-  search_document_count: number
+  versions: BundleRecord['versions']
+  result: BundleResult
 }
 
+interface BuildOptions {
+  /** Names of Scriptorium's own MDX components, which project components must not shadow. */
+  builtInComponentNames?: Iterable<string>
+  pageBreak: PageBreak
+  report: (message: BundleMessage) => void
+}
+
+/** Prepares every version, taking those that did not change from the active generation. */
 export async function buildServedArtifacts(
   bundle: StagedBundle,
   generationDir: string,
-  options: {
-    logger?: BundlingLogger
-    request?: PrepareRequest
-    /** Names of Scriptorium's own MDX components, which project components must not shadow. */
-    builtInComponentNames?: Iterable<string>
-    setPhase: (phase: 'preparing-content' | 'preparing-search') => void
+  options: BuildOptions & {
+    active?: RecordedGeneration
+    versionFingerprints: Record<string, string>
   },
 ): Promise<BuiltServedArtifacts> {
-  options.setPhase('preparing-content')
-
-  const versions: ServedBundleVersion[] = []
-  const totals: EditionTotals = {
+  const versions: BundleRecord['versions'] = {}
+  const result: BundleResult = {
     artifactBytes: 0,
     pageCount: 0,
     searchDocumentCount: 0,
+    versionCount: bundle.versions.length,
+    reusedVersionCount: 0,
   }
 
-  for (const [index, version] of bundle.versions.entries()) {
-    const refStartedAt = Date.now()
-    options.logger?.emit('bundle_ref_started', {
-      run_id: path.basename(generationDir),
-      trigger_reason: options.request?.reason,
-      event_name: options.request?.event,
-      ref_name: version.name,
-    })
+  for (const version of bundle.versions) {
+    const startedAt = Date.now()
+    options.report({ type: 'version-started', name: version.name })
 
-    const componentsPath = await buildProjectComponents(
-      version,
-      generationDir,
-      totals,
-      options.builtInComponentNames,
-    )
-    const defaultEdition = await buildEdition(bundle, version, generationDir, totals, options)
-    const translations: ServedBundleTranslation[] = []
-    for (const translation of version.translations) {
-      options.setPhase('preparing-content')
-      const edition = await buildEdition(
-        bundle,
-        version,
-        path.join(generationDir, 'translations', translation.language),
-        totals,
-        options,
-        translation,
-      )
-      translations.push({
-        language: translation.language,
-        ...edition,
-      })
+    const fingerprint = options.versionFingerprints[version.name]
+    const reused = await reuseVersion(options.active, version.name, fingerprint, generationDir)
+    const recorded = reused ?? {
+      fingerprint,
+      ...(await buildVersion(bundle, version, generationDir, options)),
     }
 
-    versions.push({
+    versions[version.name] = recorded
+    result.artifactBytes += recorded.totals.artifactBytes
+    result.pageCount += recorded.totals.pageCount
+    result.searchDocumentCount += recorded.totals.searchDocumentCount
+    if (reused) result.reusedVersionCount += 1
+
+    options.report({
+      type: 'version-finished',
       name: version.name,
-      slug: version.slug,
-      kind: version.kind,
-      ...defaultEdition,
-      ...(componentsPath ? { componentsPath } : {}),
-      ...(translations.length > 0 ? { translations } : {}),
+      durationMs: Date.now() - startedAt,
+      reused: Boolean(reused),
+      rssBytes: process.memoryUsage().rss,
     })
-    options.logger?.emit('bundle_ref_finished', {
-      run_id: path.basename(generationDir),
-      trigger_reason: options.request?.reason,
-      event_name: options.request?.event,
-      ref_name: version.name,
-      duration_ms: Date.now() - refStartedAt,
-    })
-
-    if (index < bundle.versions.length - 1) {
-      options.setPhase('preparing-content')
-    }
   }
 
   return {
@@ -107,19 +84,62 @@ export async function buildServedArtifacts(
       generatedAt: bundle.generatedAt,
       project: bundle.project,
       currentAssetsDir: bundle.currentAssetsDir,
-      versions,
+      versions: bundle.versions.map((version) => versions[version.name].served),
     },
-    artifact_bytes: totals.artifactBytes,
-    page_count: totals.pageCount,
-    ref_count: versions.length,
-    search_document_count: totals.searchDocumentCount,
+    versions,
+    result,
+  }
+}
+
+async function buildVersion(
+  bundle: StagedBundle,
+  version: StagedBundle['versions'][number],
+  generationDir: string,
+  options: BuildOptions,
+): Promise<Omit<RecordedVersion, 'fingerprint'>> {
+  const totals: BundleTotals = { artifactBytes: 0, pageCount: 0, searchDocumentCount: 0 }
+  options.report({ type: 'phase', phase: 'preparing-content' })
+  const componentsPath = await buildProjectComponents(
+    version,
+    generationDir,
+    totals,
+    options.builtInComponentNames,
+  )
+  const defaultEdition = await buildEdition(bundle, version, generationDir, totals, options)
+  const translations: ServedBundleTranslation[] = []
+  for (const translation of version.translations) {
+    options.report({ type: 'phase', phase: 'preparing-content' })
+    const edition = await buildEdition(
+      bundle,
+      version,
+      path.join(generationDir, 'translations', translation.language),
+      totals,
+      options,
+      translation,
+    )
+    translations.push({
+      language: translation.language,
+      ...edition,
+    })
+  }
+
+  return {
+    served: {
+      name: version.name,
+      slug: version.slug,
+      kind: version.kind,
+      ...defaultEdition,
+      ...(componentsPath ? { componentsPath } : {}),
+      ...(translations.length > 0 ? { translations } : {}),
+    },
+    totals,
   }
 }
 
 async function buildProjectComponents(
   version: StagedBundle['versions'][number],
   generationDir: string,
-  totals: EditionTotals,
+  totals: BundleTotals,
   builtInComponentNames?: Iterable<string>,
 ) {
   if (!version.componentsDir) {
@@ -147,12 +167,6 @@ async function buildProjectComponents(
   return componentsPath
 }
 
-interface EditionTotals {
-  artifactBytes: number
-  pageCount: number
-  searchDocumentCount: number
-}
-
 /**
  * Prepares the pages, sidebar and search index of one edition of a version: the default
  * language when `translation` is absent, otherwise that translated language.
@@ -161,10 +175,8 @@ async function buildEdition(
   bundle: StagedBundle,
   version: StagedBundle['versions'][number],
   rootDir: string,
-  totals: EditionTotals,
-  options: {
-    setPhase: (phase: 'preparing-content' | 'preparing-search') => void
-  },
+  totals: BundleTotals,
+  options: BuildOptions,
   translation?: StagedTranslation,
 ) {
   const searchDir = path.join(rootDir, 'search')
@@ -188,7 +200,7 @@ async function buildEdition(
         }
       : {},
   )
-  const builtPages = await buildPageArtifacts(source, version.slug, translation)
+  const builtPages = await buildPageArtifacts(source, version.slug, options.pageBreak, translation)
   const pageArtifactsDir = path.join(pageArtifactsRootDir, version.slug)
   const pageIndexPath = path.join(pageIndexesDir, `${version.slug}.json`)
   const pageTreePath = path.join(pageTreesDir, `${version.slug}.json`)
@@ -208,7 +220,7 @@ async function buildEdition(
   totals.artifactBytes += await writePageTree(pageTreePath, builtPages.tree)
   totals.pageCount += builtPages.artifacts.length
 
-  options.setPhase('preparing-search')
+  options.report({ type: 'phase', phase: 'preparing-search' })
   const indexes: AdvancedIndex[] = []
   for (const page of source.getPages()) {
     const builtPage = builtPages.artifacts.find((entry) => entry.artifact.url === page.url)
@@ -234,7 +246,9 @@ async function buildEdition(
   }
 
   const searchIndexPath = path.join(searchDir, `${version.slug}.json`)
+  releaseMemory()
   const searchBody = await exportSearchIndex(indexes)
+  releaseMemory()
   await writeFile(searchIndexPath, searchBody)
   totals.artifactBytes += Buffer.byteLength(searchBody)
 

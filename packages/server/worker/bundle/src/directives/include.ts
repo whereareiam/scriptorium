@@ -97,6 +97,9 @@ async function expandFileContent(
   chain: string[],
   included: Set<string>,
 ) {
+  // MDX allows no space after the bracket, so a file without this text has nothing to expand.
+  if (!content.includes(`<${INCLUDE_ELEMENT_NAME}`)) return content
+
   const fail = createFail(contentDir, currentFile)
   const tree = remark().use(remarkMdx).parse(content) as MdNode
   const replacements: Array<{

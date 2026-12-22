@@ -13,9 +13,11 @@ one Next.js app. Content changes need no image build or redeployment.
   indexes, readiness and health.
 - `packages/server/api`: the models shared by the server, the worker and the app: project
   configuration, served bundle and page artifacts, versions.
-- `packages/server/worker`: preparation in the background. It stages a source, bundles each version
-  (includes, page artifacts, search), and publishes a generation only when it succeeds.
-- `packages/server/worker/api`: the worker's contract with the app.
+- `packages/server/worker`: preparation in the background, inside the serving process. It queues
+  requests, starts a bundle process for each, and publishes a generation only when it succeeds.
+- `packages/server/worker/bundle`: what the bundle process does. It stages a source, reuses the versions
+  that did not change and bundles the others (includes, page artifacts, search).
+- `packages/server/worker/api`: the worker's contract with the app and with the bundle process.
 - `packages/source/api`, `packages/source/git`, `packages/source/local`: where content comes from, a
   git repository or a local folder, and the paths of the docs contract.
 - `packages/trigger/api`, `packages/trigger/github`: what starts a preparation, such as a verified
@@ -27,6 +29,11 @@ one Next.js app. Content changes need no image build or redeployment.
 
 Keep a source's behavior in its source package and a trigger's in its trigger package; the worker and
 the server only see their APIs.
+
+Compiling blocks a process for seconds, so nothing the app serves with may import
+`packages/server/worker/bundle`. Only `app/src/bundle-process.ts` does, the entry of the bundle process;
+`bun run build` and `bun run dev` write it to `app/dist/bundle-process`. Restart `bun run dev` after a change
+to the bundler.
 
 ## Build and test
 
