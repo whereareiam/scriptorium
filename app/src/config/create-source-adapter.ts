@@ -1,28 +1,20 @@
+import path from 'node:path'
 import type { SourceAdapter } from '@scriptorium/source-api'
 import { createGitSourceAdapter } from '@scriptorium/source-git'
 import { createLocalSourceAdapter } from '@scriptorium/source-local'
-import {
-  resolveLocalProjectRoot,
-  resolveRuntimePaths,
-  type RuntimeConfig,
-} from './load-runtime-config'
+import type { SiteConfig, SitePaths } from './load-runtime-config'
+import { readSecret } from './read-secret'
 
-export function createSourceAdapter(config: RuntimeConfig): SourceAdapter {
-  if (config.source.type === 'git') {
-    if (!config.source.target) {
-      throw new Error('Runtime source.target is not configured for git source mode.')
-    }
-
-    return createGitSourceAdapter({
-      projectRoot: resolveRuntimePaths(config).repoDir,
-      repoUrl: config.source.target,
-      defaultBranch: config.source.defaultBranch,
-      authToken: config.source.auth?.token,
-      authUsername: config.source.auth?.username,
-    })
+export function createSourceAdapter({ source }: SiteConfig, paths: SitePaths): SourceAdapter {
+  if (source.type === 'local') {
+    return createLocalSourceAdapter({ projectRoot: path.resolve(source.target) })
   }
 
-  return createLocalSourceAdapter({
-    projectRoot: resolveLocalProjectRoot(config),
+  return createGitSourceAdapter({
+    projectRoot: paths.repoDir,
+    repoUrl: source.target,
+    defaultBranch: source.defaultBranch,
+    authToken: source.auth && readSecret(source.auth.tokenVariable),
+    authUsername: source.auth?.username,
   })
 }

@@ -5,23 +5,35 @@ import {
   BundleProcess,
   BundlingLogger,
   createPreparationController,
+  getBundlerIdentity,
+  type BundleQueue,
   type RuntimePaths,
 } from './preparation'
 
-export { type RuntimePaths } from './preparation'
+export { BundleQueue, type RuntimePaths } from './preparation'
 
 export function createWorkerService(options: {
+  /** The site whose content it prepares, as named in the logs. */
+  name: string
   sourceAdapter: Pick<SourceAdapter, 'type' | 'startBackgroundServices'>
   runtimePaths: RuntimePaths
-  /** The script that serves a bundle job, and the directory it finds its configuration in. */
-  bundleProcess: { entryPath: string; cwd: string }
+  /** Shared by the workers whose bundle processes must not run beside each other. */
+  bundleQueue: BundleQueue
+  /**
+   * The script that serves a bundle job, in a folder of its own files, its arguments, and the
+   * directory it finds its configuration in.
+   */
+  bundleProcess: { entryPath: string; args: string[]; cwd: string }
   /** Names of the MDX components the app provides; project components must not shadow them. */
   builtInComponentNames?: Iterable<string>
 }): WorkerService {
-  const logger = new BundlingLogger(options.sourceAdapter.type)
+  const logger = new BundlingLogger(options.name, options.sourceAdapter.type)
   const bundleProcess = new BundleProcess(options.bundleProcess)
   const preparationController = createPreparationController<BundleResult>({
     runtimePaths: options.runtimePaths,
+    bundleQueue: options.bundleQueue,
+    getBundlerIdentity: () =>
+      getBundlerIdentity(options.bundleProcess.entryPath, options.runtimePaths.generationsDir),
     logger,
     getCompletionPayload(value) {
       return {
@@ -71,7 +83,8 @@ export function createWorkerService(options: {
   let backgroundServiceHandle: { close(): void } | null = null
 
   return {
-    start() {
+    async start() {
+      await preparationController.restore()
       if (started) {
         return
       }

@@ -2,6 +2,7 @@ import type { PrepareRequest } from '@scriptorium/server-worker-api'
 import { getRuntimeMemorySnapshot } from './runtime-memory-snapshot'
 
 export interface BundlingLogContext {
+  site: string
   run_id?: string
   trigger_reason?: PrepareRequest['reason']
   source_type: 'git' | 'local'
@@ -26,13 +27,17 @@ export interface BundlingLogPayload extends BundlingLogContext {
 }
 
 export class BundlingLogger {
-  constructor(private readonly sourceType: 'git' | 'local') {}
+  constructor(
+    private readonly site: string,
+    private readonly sourceType: 'git' | 'local',
+  ) {}
 
-  emit(event: string, payload: Omit<BundlingLogPayload, 'source_type'> = {}) {
+  emit(event: string, payload: Omit<BundlingLogPayload, 'site' | 'source_type'> = {}) {
     console.log(
       JSON.stringify({
         timestamp: new Date().toISOString(),
         event,
+        site: this.site,
         source_type: this.sourceType,
         ...payload,
         ...getRuntimeMemorySnapshot(),

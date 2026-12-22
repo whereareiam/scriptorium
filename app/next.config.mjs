@@ -30,6 +30,8 @@ const config = {
       '../node_modules/@esbuild/**',
     ],
   },
+  // A developer's own configuration never ends up in a build.
+  outputFileTracingExcludes: { '/**': ['./scriptorium.json'] },
   outputFileTracingRoot: path.join(__dirname, '..'),
 }
 

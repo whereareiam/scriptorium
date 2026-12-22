@@ -1,6 +1,7 @@
 # Scriptorium
 
-Scriptorium is the deployable docs runtime for per-project Fumadocs sites with multi-ref bundling.
+Scriptorium is the deployable docs runtime for Fumadocs sites with multi-ref bundling. One instance
+serves one or several projects, each under its own host names.
 
 It contains:
 
@@ -232,16 +233,64 @@ Run it where changes are made, so nobody has to remember it:
 - a git pre-commit hook running `docs/i18n/check.sh --staged`, which checks the translations the commit touches, as staged;
 - a CI step running `docs/i18n/check.sh`, which catches commits made without the hook. Git history is only needed for the diff (`fetch-depth: 0`), not for the check itself.
 
-The deployed Scriptorium app is configured with:
+## Configuration
 
-- source type (`git` today, with room for additional source adapters)
-- repository URL
-- default branch
-- webhook secret
-- optional Git auth token
-- optional Git auth username (`x-access-token` by default)
+The app reads the sites it serves from `scriptorium.json` in its working directory, `/app` in the
+container image:
 
-and fetches content from the consumer repo at runtime.
+```json
+{
+  "runtime": {
+    "dataDir": "/data/scriptorium"
+  },
+  "sites": {
+    "anvil": {
+      "hosts": ["anvil.example.org"],
+      "source": {
+        "type": "git",
+        "target": "https://github.com/example/anvil.git",
+        "defaultBranch": "dev"
+      },
+      "triggers": {
+        "webhook": { "secretVariable": "ANVIL_WEBHOOK_SECRET" }
+      }
+    },
+    "identica": {
+      "hosts": ["identica.example.org"],
+      "source": {
+        "type": "git",
+        "target": "https://github.com/example/identica.git",
+        "auth": { "tokenVariable": "IDENTICA_GIT_TOKEN" }
+      }
+    }
+  }
+}
+```
+
+- A site's name is the folder of its content in `dataDir` and the `site` of its log lines.
+- `hosts`: the host names the site answers to, in lowercase and without a port. A single site may
+  leave them out and answers to every name. Other host names get a `404`.
+- `source`: `git` with a repository URL and a `defaultBranch` (`dev` by default), or `local` with the
+  path of a project folder. A private repository takes `auth` with a `username`
+  (`x-access-token` by default).
+- `triggers.webhook`: accepts GitHub webhooks at `/api/source/github/webhook` on the site's host.
+- Secrets stay in the environment: `secretVariable` and `tokenVariable` name the variables that hold
+  them. A named variable that is not set stops the start.
+
+Each site has its own content, versions, search, webhook secret and data folder, so a project that
+fails to build leaves the others as they are. Sites take turns bundling, so that only one bundle
+process needs memory at a time; a push may wait for the refresh of another project.
+
+`/api/health/ready` on a site's host reports that site. On any other name, such as the address a
+container probe uses, it reports the instance: `200` once at least one site has content, with the
+state of every site. Until its first bundle is done, a site shows a page that says so.
+
+### Keeping content across restarts
+
+Mount a volume at `dataDir` to serve the last content right after a restart, while the sources are
+checked for changes. Only one instance may use the folder at a time. Content prepared by another build
+of Scriptorium is prepared again, so the first start after an upgrade bundles everything. Without a
+volume every start does.
 
 ## Local development
 
@@ -257,9 +306,10 @@ Run the Scriptorium app against a real local consumer repo such as `Identica`:
 ```bash
 cat > app/scriptorium.json <<'EOF'
 {
-  "source": {
-    "type": "local",
-    "target": "/absolute/path/to/Identica"
+  "sites": {
+    "identica": {
+      "source": { "type": "local", "target": "/absolute/path/to/Identica" }
+    }
   }
 }
 EOF
@@ -281,36 +331,9 @@ The local example lives in `example/` and mirrors the consumer contract:
 - `example/docs/components/**`
 - `example/scriptorium.project.json`
 
-For local development, the app reads `app/scriptorium.json` when present.
-When that file is absent, it defaults to local mode against `../example`.
-
-In the container image, `docker/entrypoint.sh` reads `SCRIPTORIUM_*` environment variables
-or `SCRIPTORIUM_CONFIG_JSON`, writes `scriptorium.json` before starting the app, and
-then launches the configured command. The app itself does not read environment variables directly.
-
-Example git-backed config:
-
-```json
-{
-  "source": {
-    "type": "git",
-    "target": "https://github.com/whereareiam/Identica.git",
-    "defaultBranch": "dev",
-    "auth": {
-      "token": "your-token-here",
-      "username": "x-access-token"
-    }
-  },
-  "runtime": {
-    "dataDir": "/app/.scriptorium/runtime"
-  },
-  "triggers": {
-    "webhook": {
-      "secret": "change-me"
-    }
-  }
-}
-```
+For local development, the app reads `app/scriptorium.json` when present, which Git ignores.
+When that file is absent, it serves `../example`. To try several sites, give them names under
+`localhost`, such as `"hosts": ["identica.localhost"]`, and open `http://identica.localhost:3000`.
 
 Runtime refresh is webhook-driven in `git` mode and file-watch-driven in `local` mode.
 There is no scheduled refresh interval. A valid GitHub webhook returns `202` after

@@ -86,3 +86,26 @@ test('bulk Git reads preserve binary and empty files and reject missing blobs', 
   expect(files.get('empty')).toEqual(Buffer.alloc(0))
   await expect(repository.readFiles!('dev', ['missing'])).rejects.toThrow('Unable to read Git blob')
 })
+
+test('a sync that was cut off is started over instead of failing on its locks', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'scriptorium-git-cut-off-'))
+  temporaryDirectories.push(root)
+  const source = path.join(root, 'source')
+  const repoDir = path.join(root, 'cache')
+  git(root, 'init', '--initial-branch', 'dev', source)
+  git(source, 'config', 'user.name', 'Scriptorium Test')
+  git(source, 'config', 'user.email', 'scriptorium@example.invalid')
+  git(source, 'config', 'commit.gpgSign', 'false')
+  await writeFile(path.join(source, 'docs.md'), 'Docs\n')
+  git(source, 'add', '.')
+  git(source, 'commit', '-m', 'Add docs')
+  const options = { repoDir, repoUrl: source, defaultBranch: 'dev' }
+  await syncGitCliRepository(options)
+
+  await writeFile(path.join(repoDir, '.git/index.lock'), '')
+  await writeFile(`${repoDir}.syncing`, '')
+  await syncGitCliRepository(options)
+
+  expect(git(repoDir, 'rev-parse', 'HEAD')).toBe(git(source, 'rev-parse', 'dev'))
+  expect(git(repoDir, 'status', '--porcelain')).toBe('')
+})

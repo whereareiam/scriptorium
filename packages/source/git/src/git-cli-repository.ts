@@ -124,6 +124,34 @@ export async function syncGitCliRepository(options: {
   const { repoDir, repoUrl, defaultBranch } = options
   const environment = await createGitEnvironment(repoDir, options)
 
+  // A process killed while git writes leaves locks behind that fail every later sync.
+  const syncMarker = `${repoDir}.syncing`
+  if (await exists(syncMarker)) await rm(repoDir, { recursive: true, force: true })
+  await mkdir(path.dirname(repoDir), { recursive: true })
+  await writeFile(syncMarker, '')
+  try {
+    await syncRepository({ repoDir, repoUrl, defaultBranch, environment })
+  } finally {
+    await rm(syncMarker, { force: true })
+  }
+}
+
+async function exists(file: string) {
+  try {
+    await stat(file)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function syncRepository(options: {
+  repoDir: string
+  repoUrl: string
+  defaultBranch: string
+  environment: NodeJS.ProcessEnv
+}) {
+  const { repoDir, repoUrl, defaultBranch, environment } = options
   try {
     const repoStats = await stat(path.join(repoDir, '.git'))
     if (!repoStats.isDirectory()) throw new Error('Not a git repository.')

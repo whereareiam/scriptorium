@@ -3,6 +3,6 @@ export async function register() {
     return
   }
 
-  const { ensureRuntimeServices } = await import('./scriptorium')
-  ensureRuntimeServices()
+  const { startRuntime } = await import('./scriptorium')
+  await startRuntime()
 }

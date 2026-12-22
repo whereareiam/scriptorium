@@ -13,7 +13,6 @@ interface PersistedState {
   lastSuccessfulPreparedAt?: string
   activeGenerationId?: string
   error?: string
-  instanceId?: string
 }
 
 interface RuntimeStatusSnapshot {
