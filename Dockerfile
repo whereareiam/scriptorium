@@ -1,4 +1,4 @@
-FROM oven/bun:1.4.2 AS runner
+FROM oven/bun:1.5.0 AS runner
 
 WORKDIR /app
 ENV NODE_ENV=production
